@@ -51,7 +51,7 @@ secret once, installs flow-mcp on first run, starts it, keeps the PC awake, down
 on each start and restarts it if it stops.
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/gyuv/youtube-ai-agent/claude/epic-cannon-4u9o4s/cloud/flow/start-lumen.ps1 -OutFile start-lumen.ps1
+Invoke-WebRequest https://raw.githubusercontent.com/encrypted-mo/youtube-ai-agent/claude/epic-cannon-4u9o4s/cloud/flow/start-lumen.ps1 -OutFile start-lumen.ps1
 powershell -ExecutionPolicy Bypass -File start-lumen.ps1
 ```
 
