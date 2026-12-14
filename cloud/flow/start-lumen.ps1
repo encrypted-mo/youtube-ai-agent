@@ -38,7 +38,7 @@ trap {
 }
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Worker = Join-Path $Here "flow-worker$Suffix.mjs"
-$WorkerUrl = "https://raw.githubusercontent.com/gyuv/youtube-ai-agent/claude/epic-cannon-4u9o4s/cloud/flow/flow-worker.mjs"
+$WorkerUrl = "https://raw.githubusercontent.com/encrypted-mo/youtube-ai-agent/claude/epic-cannon-4u9o4s/cloud/flow/flow-worker.mjs"
 $FlowMcp = Join-Path $HOME "flow-mcp"
 
 function Say($text, $color = "Cyan") { Write-Host "[$(Get-Date -Format 'HH:mm:ss')] $text" -ForegroundColor $color }
@@ -74,9 +74,9 @@ function Setting($name, $prompt, $default = "", $pattern = ".", [switch]$Quiet) 
   }
   Set-Item -Path "Env:$name" -Value "$value".Trim()
 }
-Setting "LUMEN_URL" "Your studio address" "https://youtube-ai-agent-cloud.vercel.app" '^https?://\S+$' -Quiet
+Setting "LUMEN_URL" "Your studio address" "https://youtube-ai-agent-cloud-steel.vercel.app" '^https?://\S+$' -Quiet
 Setting "FLOW_WORKER_SECRET" "FLOW_WORKER_SECRET (the same value as in Vercel)" "" '^\S{32,}$'
-Setting "FLOW_DAILY_CREDITS" "Google Flow credits you can spend per day" "1000" '^\d+$' -Quiet
+Setting "FLOW_DAILY_CREDITS" "Google Flow credits you can spend per day" "25" '^\d+$' -Quiet
 Say "Settings loaded (to change them later: run with -Reset)."
 
 # 2. Node.js must be installed.
