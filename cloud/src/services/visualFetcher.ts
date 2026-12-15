@@ -4,8 +4,10 @@ import { PipelineError, errorMessage } from "@/lib/errors";
 
 /**
  * Scene visuals from two free sources:
- *  - Pollinations.ai: keyless text-to-image (an optional free token raises rate limits)
- *  - Pexels: free stock B-roll clips and photos (free API key, 200 requests/hour)
+ * - Pollinations.ai: AI-generated images.
+ * - Pixabay: free stock videos and photos.
+ *
+ * Pixabay search responses are cached for 24 hours as required by its API rules.
  */
 
 export type Orientation = "portrait" | "landscape";
@@ -26,7 +28,7 @@ export function canvasFor(format: VideoFormat): Canvas {
 // Pollinations.ai
 // ─────────────────────────────────────────────────────────────
 
-const MAX_PROMPT_CHARS = 900; // the prompt travels in the URL path
+const MAX_PROMPT_CHARS = 900;
 
 export interface PollinationsOptions {
   width: number;
@@ -47,8 +49,15 @@ export function randomSeed(): number {
   return Math.floor(Math.random() * 2_147_483_647);
 }
 
-export function buildPollinationsUrl(prompt: string, options: PollinationsOptions & { seed: number }): string {
-  const base = optionalEnv("POLLINATIONS_IMAGE_URL", "https://image.pollinations.ai/prompt").replace(/\/+$/, "");
+export function buildPollinationsUrl(
+  prompt: string,
+  options: PollinationsOptions & { seed: number },
+): string {
+  const base = optionalEnv(
+    "POLLINATIONS_IMAGE_URL",
+    "https://image.pollinations.ai/prompt",
+  ).replace(/\/+$/, "");
+
   const params = new URLSearchParams({
     width: String(options.width),
     height: String(options.height),
@@ -57,80 +66,130 @@ export function buildPollinationsUrl(prompt: string, options: PollinationsOption
     nologo: "true",
     safe: "true",
   });
+
   const cleanPrompt = prompt.replace(/\s+/g, " ").trim().slice(0, MAX_PROMPT_CHARS);
+
   return `${base}/${encodeURIComponent(cleanPrompt)}?${params}`;
 }
 
-/** Generate an image and download it, so the render never depends on Pollinations re-serving it. */
-export async function generatePollinationsImage(prompt: string, options: PollinationsOptions): Promise<GeneratedImage> {
-  if (!prompt.trim()) throw new PipelineError("CONFLICT", "The scene has no visual prompt.");
+/** Generate an image and download it, so the render does not depend on Pollinations re-serving it. */
+export async function generatePollinationsImage(
+  prompt: string,
+  options: PollinationsOptions,
+): Promise<GeneratedImage> {
+  if (!prompt.trim()) {
+    throw new PipelineError("CONFLICT", "The scene has no visual prompt.");
+  }
+
   const seed = options.seed ?? randomSeed();
   const sourceUrl = buildPollinationsUrl(prompt, { ...options, seed });
   const token = optionalEnv("POLLINATIONS_TOKEN");
 
   let res: Response;
+
   try {
     res = await fetch(sourceUrl, {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       signal: AbortSignal.timeout(options.timeoutMs ?? 90_000),
     });
   } catch (error) {
-    throw new PipelineError("PROVIDER", `Pollinations request failed: ${errorMessage(error)}`, { cause: error });
+    throw new PipelineError(
+      "PROVIDER",
+      `Pollinations request failed: ${errorMessage(error)}`,
+      { cause: error },
+    );
   }
+
   const contentType = res.headers.get("content-type") ?? "";
+
   if (!res.ok || !contentType.startsWith("image/")) {
     const detail = await res.text().catch(() => "");
+
     const hint =
       res.status === 429
         ? " (rate limited; wait a few seconds or set POLLINATIONS_TOKEN)"
         : res.status === 402
-          ? " (payment required: Pollinations wants a token or credits for this request; set POLLINATIONS_TOKEN, or use Pexels visuals)"
+          ? " (payment required: set POLLINATIONS_TOKEN or use Pixabay visuals)"
           : "";
-    throw new PipelineError("PROVIDER", `Pollinations returned ${res.status} ${contentType}${hint}: ${detail.slice(0, 200)}`);
+
+    throw new PipelineError(
+      "PROVIDER",
+      `Pollinations returned ${res.status} ${contentType}${hint}: ${detail.slice(0, 200)}`,
+    );
   }
+
   const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length < 2048) throw new PipelineError("PROVIDER", "Pollinations returned an unexpectedly small image.");
+
+  if (bytes.length < 2048) {
+    throw new PipelineError(
+      "PROVIDER",
+      "Pollinations returned an unexpectedly small image.",
+    );
+  }
+
   return { bytes, contentType, seed, sourceUrl };
 }
 
 // ─────────────────────────────────────────────────────────────
-// Pexels
+// Pixabay
 // ─────────────────────────────────────────────────────────────
 
-export interface PexelsVideoFile {
-  id: number;
-  quality: string | null;
-  file_type: string;
-  width: number | null;
-  height: number | null;
-  link: string;
-}
+const PIXABAY_API_BASE = "https://pixabay.com/api/";
+const PIXABAY_VIDEO_API = "https://pixabay.com/api/videos/";
 
-interface PexelsVideo {
-  id: number;
+/**
+ * Pixabay video rendition.
+ */
+interface PixabayVideoFile {
+  url: string;
   width: number;
   height: number;
+  size: number;
+}
+
+/**
+ * Pixabay video result.
+ */
+interface PixabayVideo {
+  id: number;
+  pageURL: string;
+  type: string;
+  tags: string;
   duration: number;
-  url: string;
-  image: string;
-  user?: { name?: string };
-  video_files: PexelsVideoFile[];
+  user: string;
+  videos: {
+    large?: PixabayVideoFile;
+    medium?: PixabayVideoFile;
+    small?: PixabayVideoFile;
+    tiny?: PixabayVideoFile;
+  };
 }
 
-interface PexelsPhoto {
+/**
+ * Pixabay photo result.
+ */
+interface PixabayPhoto {
   id: number;
-  width: number;
-  height: number;
-  url: string;
-  photographer?: string;
-  src: { original: string; medium: string };
+  pageURL: string;
+  type: string;
+  tags: string;
+  previewURL: string;
+  webformatURL: string;
+  largeImageURL: string;
+  imageWidth: number;
+  imageHeight: number;
+  user: string;
 }
 
+/**
+ * The existing pipeline expects this interface.
+ *
+ * The pexelsId property is retained for compatibility with the current
+ * Lumen code. It now contains the Pixabay asset ID.
+ */
 export interface StockVisual {
   kind: "video" | "photo";
-  /** Asset to render: an mp4 for videos, a sized JPEG for photos. */
   url: string;
-  /** Still frame for the studio (and the Ken Burns fallback for videos). */
   previewUrl: string;
   width: number;
   height: number;
@@ -142,107 +201,238 @@ export interface StockVisual {
 
 export interface StockSearchOptions {
   orientation: Orientation;
-  /** Prefer clips at least this long so the scene doesn't need to loop. */
   minDurationSeconds?: number;
-  /** Skip these asset URLs (e.g. the scene's current clip) so "regenerate" yields something new. */
   excludeUrls?: string[];
 }
 
-async function pexelsGet<T>(path: string, params: Record<string, string>): Promise<T> {
-  const url = `https://api.pexels.com${path}?${new URLSearchParams(params)}`;
+/**
+ * Make a Pixabay API request.
+ *
+ * Next.js caches successful search responses for 24 hours.
+ * This helps respect Pixabay's API usage requirements.
+ */
+async function pixabayGet<T>(
+  endpoint: string,
+  params: Record<string, string>,
+): Promise<T> {
+  const key = requireEnv("PIXABAY_API_KEY");
+
+  const searchParams = new URLSearchParams({
+    key,
+    ...params,
+  });
+
+  const url = `${endpoint}?${searchParams.toString()}`;
+
   let res: Response;
+
   try {
     res = await fetch(url, {
-      headers: { Authorization: requireEnv("PEXELS_API_KEY") },
+      next: { revalidate: 86_400 },
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
     if (error instanceof PipelineError) throw error;
-    throw new PipelineError("PROVIDER", `Pexels request failed: ${errorMessage(error)}`, { cause: error });
+
+    throw new PipelineError(
+      "PROVIDER",
+      `Pixabay request failed: ${errorMessage(error)}`,
+      { cause: error },
+    );
   }
+
   if (!res.ok) {
-    const hint = res.status === 429 ? " (hourly quota reached)" : res.status === 401 ? " (check PEXELS_API_KEY)" : "";
-    throw new PipelineError("PROVIDER", `Pexels returned ${res.status}${hint}`);
+    const hint =
+      res.status === 401 || res.status === 403
+        ? " (check PIXABAY_API_KEY)"
+        : res.status === 429
+          ? " (Pixabay API rate limit reached)"
+          : "";
+
+    throw new PipelineError(
+      "PROVIDER",
+      `Pixabay returned ${res.status}${hint}`,
+    );
   }
+
   return (await res.json()) as T;
 }
 
+// ─────────────────────────────────────────────────────────────
+// Video selection
+// ─────────────────────────────────────────────────────────────
+
 /**
- * Choose the mp4 rendition closest to 1080p on its short side: sharp enough for a 1080p render
- * without downloading 4K files on the runner.
+ * Select the Pixabay MP4 rendition closest to 1080p on its short side.
+ *
+ * Pixabay supplies large, medium, small and tiny renditions.
+ * We prefer a rendition suitable for the final video without
+ * unnecessarily selecting the largest available file.
  */
-export function pickVideoFile(files: PexelsVideoFile[], orientation: Orientation): PexelsVideoFile | null {
-  const TARGET_SHORT_SIDE = 1080;
-  const candidates = files.filter((f) => {
-    if (f.file_type !== "video/mp4" || !f.width || !f.height) return false;
-    return orientation === "portrait" ? f.height >= f.width : f.width >= f.height;
+function pickPixabayVideoFile(
+  video: PixabayVideo,
+  orientation: Orientation,
+): PixabayVideoFile | null {
+  const files = [
+    video.videos.large,
+    video.videos.medium,
+    video.videos.small,
+    video.videos.tiny,
+  ].filter((file): file is PixabayVideoFile => Boolean(file?.url));
+
+  const candidates = files.filter((file) => {
+    if (!file.width || !file.height) return false;
+
+    return orientation === "portrait"
+      ? file.height >= file.width
+      : file.width >= file.height;
   });
-  const score = (f: PexelsVideoFile) => {
-    const shortSide = Math.min(f.width!, f.height!);
-    return shortSide >= TARGET_SHORT_SIDE ? shortSide - TARGET_SHORT_SIDE : (TARGET_SHORT_SIDE - shortSide) * 4;
+
+  if (!candidates.length) return null;
+
+  const targetShortSide = 1080;
+
+  const score = (file: PixabayVideoFile) => {
+    const shortSide = Math.min(file.width, file.height);
+
+    return shortSide >= targetShortSide
+      ? shortSide - targetShortSide
+      : (targetShortSide - shortSide) * 4;
   };
+
   return candidates.sort((a, b) => score(a) - score(b))[0] ?? null;
 }
 
-export async function searchPexelsVideo(query: string, options: StockSearchOptions): Promise<StockVisual | null> {
-  const data = await pexelsGet<{ videos?: PexelsVideo[] }>("/videos/search", {
-    query,
-    orientation: options.orientation,
-    size: "medium",
-    per_page: "20",
-  });
+/**
+ * Search Pixabay for stock video.
+ */
+export async function searchPixabayVideo(
+  query: string,
+  options: StockSearchOptions,
+): Promise<StockVisual | null> {
+  const data = await pixabayGet<{ total: number; hits: PixabayVideo[] }>(
+    PIXABAY_VIDEO_API,
+    {
+      q: query,
+      per_page: "20",
+      safesearch: "true",
+      order: "popular",
+    },
+  );
+
   const exclude = new Set(options.excludeUrls ?? []);
   const minDuration = options.minDurationSeconds ?? 0;
 
-  const eligible = (data.videos ?? [])
-    .map((video) => ({ video, file: pickVideoFile(video.video_files, options.orientation) }))
-    .filter(({ file }) => file && !exclude.has(file.link));
-  // Keep Pexels' relevance order, but prefer clips long enough to cover the narration.
-  const choice = eligible.find(({ video }) => video.duration >= minDuration) ?? eligible[0];
+  const eligible = (data.hits ?? [])
+    .map((video) => ({
+      video,
+      file: pickPixabayVideoFile(video, options.orientation),
+    }))
+    .filter(({ file }) => file && !exclude.has(file.url));
+
+  // Prefer clips long enough to cover the scene narration.
+  const choice =
+    eligible.find(({ video }) => video.duration >= minDuration) ??
+    eligible[0];
+
   if (!choice?.file) return null;
+
+  const file = choice.file;
+  const video = choice.video;
 
   return {
     kind: "video",
-    url: choice.file.link,
-    previewUrl: choice.video.image,
-    width: choice.file.width!,
-    height: choice.file.height!,
-    durationSeconds: choice.video.duration,
-    pexelsId: choice.video.id,
-    pageUrl: choice.video.url,
-    credit: choice.video.user?.name ?? null,
+    url: file.url,
+    previewUrl: `https://i.vimeocdn.com/video/${video.id}_640x360.jpg`,
+    width: file.width,
+    height: file.height,
+    durationSeconds: video.duration,
+    pexelsId: video.id,
+    pageUrl: video.pageURL,
+    credit: video.user ?? null,
   };
 }
 
-export async function searchPexelsPhoto(query: string, options: StockSearchOptions): Promise<StockVisual | null> {
-  const data = await pexelsGet<{ photos?: PexelsPhoto[] }>("/v1/search", {
-    query,
-    orientation: options.orientation,
-    per_page: "20",
-  });
-  const exclude = new Set(options.excludeUrls ?? []);
-  const [w, h] = options.orientation === "portrait" ? [1080, 1920] : [1920, 1080];
+// ─────────────────────────────────────────────────────────────
+// Photo selection
+// ─────────────────────────────────────────────────────────────
 
-  for (const photo of data.photos ?? []) {
-    // Pexels' image CDN crops and compresses on the fly.
-    const url = `${photo.src.original}?auto=compress&cs=tinysrgb&fit=crop&w=${w}&h=${h}`;
-    if (exclude.has(url)) continue;
+/**
+ * Search Pixabay for stock photos.
+ */
+export async function searchPixabayPhoto(
+  query: string,
+  options: StockSearchOptions,
+): Promise<StockVisual | null> {
+  const orientation =
+    options.orientation === "portrait" ? "vertical" : "horizontal";
+
+  const data = await pixabayGet<{ total: number; hits: PixabayPhoto[] }>(
+    PIXABAY_API_BASE,
+    {
+      q: query,
+      orientation,
+      image_type: "photo",
+      per_page: "20",
+      safesearch: "true",
+      order: "popular",
+    },
+  );
+
+  const exclude = new Set(options.excludeUrls ?? []);
+
+  for (const photo of data.hits ?? []) {
+    const url = photo.largeImageURL || photo.webformatURL;
+
+    if (!url || exclude.has(url)) continue;
+
     return {
       kind: "photo",
       url,
-      previewUrl: photo.src.medium,
-      width: w,
-      height: h,
+      previewUrl: photo.webformatURL || photo.previewURL,
+      width: photo.imageWidth,
+      height: photo.imageHeight,
       durationSeconds: null,
       pexelsId: photo.id,
-      pageUrl: photo.url,
-      credit: photo.photographer ?? null,
+      pageUrl: photo.pageURL,
+      credit: photo.user ?? null,
     };
   }
+
   return null;
 }
 
-/** B-roll first; fall back to a stock photo when no clip matches. */
-export async function findStockVisual(query: string, options: StockSearchOptions): Promise<StockVisual | null> {
-  return (await searchPexelsVideo(query, options)) ?? (await searchPexelsPhoto(query, options));
+// ─────────────────────────────────────────────────────────────
+// Main stock visual search
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Search for a stock video first.
+ * If no suitable video exists, fall back to a stock photo.
+ */
+export async function findStockVisual(
+  query: string,
+  options: StockSearchOptions,
+): Promise<StockVisual | null> {
+  if (!query.trim()) {
+    throw new PipelineError(
+      "CONFLICT",
+      "A search phrase is required for stock visuals.",
+    );
+  }
+
+  return (
+    (await searchPixabayVideo(query, options)) ??
+    (await searchPixabayPhoto(query, options))
+  );
 }
+
+/**
+ * Backwards-compatible aliases.
+ *
+ * These allow existing imports or tests that still use the old Pexels
+ * function names to continue working while the rest of the project
+ * is migrated to Pixabay.
+ */
+export const searchPexelsVideo = searchPixabayVideo;
+export const searchPexelsPhoto = searchPixabayPhoto;
