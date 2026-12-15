@@ -7,7 +7,7 @@ import { PipelineError, errorMessage } from "@/lib/errors";
  * - Pollinations.ai: AI-generated images.
  * - Pixabay: free stock videos and photos.
  *
- * Pixabay search responses are cached for 24 hours as required by its API rules.
+ * Pixabay search responses are cached for 24 hours.
  */
 
 export type Orientation = "portrait" | "landscape";
@@ -137,19 +137,14 @@ export async function generatePollinationsImage(
 const PIXABAY_API_BASE = "https://pixabay.com/api/";
 const PIXABAY_VIDEO_API = "https://pixabay.com/api/videos/";
 
-/**
- * Pixabay video rendition.
- */
 interface PixabayVideoFile {
   url: string;
   width: number;
   height: number;
   size: number;
+  thumbnail: string;
 }
 
-/**
- * Pixabay video result.
- */
 interface PixabayVideo {
   id: number;
   pageURL: string;
@@ -165,9 +160,6 @@ interface PixabayVideo {
   };
 }
 
-/**
- * Pixabay photo result.
- */
 interface PixabayPhoto {
   id: number;
   pageURL: string;
@@ -183,9 +175,7 @@ interface PixabayPhoto {
 
 /**
  * The existing pipeline expects this interface.
- *
- * The pexelsId property is retained for compatibility with the current
- * Lumen code. It now contains the Pixabay asset ID.
+ * pexelsId is retained temporarily for compatibility.
  */
 export interface StockVisual {
   kind: "video" | "photo";
@@ -207,9 +197,7 @@ export interface StockSearchOptions {
 
 /**
  * Make a Pixabay API request.
- *
  * Next.js caches successful search responses for 24 hours.
- * This helps respect Pixabay's API usage requirements.
  */
 async function pixabayGet<T>(
   endpoint: string,
@@ -263,11 +251,7 @@ async function pixabayGet<T>(
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Select the Pixabay MP4 rendition closest to 1080p on its short side.
- *
- * Pixabay supplies large, medium, small and tiny renditions.
- * We prefer a rendition suitable for the final video without
- * unnecessarily selecting the largest available file.
+ * Select a Pixabay video rendition suitable for the output.
  */
 function pickPixabayVideoFile(
   video: PixabayVideo,
@@ -330,7 +314,6 @@ export async function searchPixabayVideo(
     }))
     .filter(({ file }) => file && !exclude.has(file.url));
 
-  // Prefer clips long enough to cover the scene narration.
   const choice =
     eligible.find(({ video }) => video.duration >= minDuration) ??
     eligible[0];
@@ -343,7 +326,7 @@ export async function searchPixabayVideo(
   return {
     kind: "video",
     url: file.url,
-    previewUrl: `https://i.vimeocdn.com/video/${video.id}_640x360.jpg`,
+    previewUrl: file.thumbnail,
     width: file.width,
     height: file.height,
     durationSeconds: video.duration,
@@ -428,11 +411,7 @@ export async function findStockVisual(
 }
 
 /**
- * Backwards-compatible aliases.
- *
- * These allow existing imports or tests that still use the old Pexels
- * function names to continue working while the rest of the project
- * is migrated to Pixabay.
+ * Backwards-compatible aliases for existing imports and tests.
  */
 export const searchPexelsVideo = searchPixabayVideo;
 export const searchPexelsPhoto = searchPixabayPhoto;
