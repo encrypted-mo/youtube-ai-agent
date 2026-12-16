@@ -12,7 +12,13 @@ const WORKER_ONLINE_MS = 15 * 60 * 1000;
 export interface VisualHealthCheck {
   id: string;
   name: string;
-  status: "working" | "online" | "offline" | "failed" | "not_configured" | "not_tested";
+  status:
+    | "working"
+    | "online"
+    | "offline"
+    | "failed"
+    | "not_configured"
+    | "not_tested";
   message: string;
   checkedAt: string;
   lastSuccessAt?: string | null;
@@ -36,7 +42,7 @@ async function checkPollinations(): Promise<VisualHealthCheck> {
   try {
     const image = await generatePollinationsImage(
       "A simple cinematic ocean landscape for a visual systems test",
-      { width: 512, height: 512, timeoutMs: 90_000 },
+      { width: 512, height: 512, timeoutMs: 45_000 },
     );
 
     return {
@@ -51,7 +57,8 @@ async function checkPollinations(): Promise<VisualHealthCheck> {
       id: "pollinations",
       name: "Pollinations",
       status: "failed",
-      message: error instanceof Error ? error.message : "Image generation failed.",
+      message:
+        error instanceof Error ? error.message : "Image generation failed.",
       checkedAt,
     };
   }
@@ -76,7 +83,9 @@ async function checkPixabay(): Promise<VisualHealthCheck> {
       minDurationSeconds: 0,
     });
 
-    if (!visual) throw new Error("Pixabay returned no suitable results.");
+    if (!visual) {
+      throw new Error("Pixabay returned no suitable results.");
+    }
 
     const response = await fetch(visual.url, {
       headers: { Range: "bytes=0-1023" },
@@ -87,7 +96,9 @@ async function checkPixabay(): Promise<VisualHealthCheck> {
     await response.body?.cancel();
 
     if (!response.ok && response.status !== 206) {
-      throw new Error(`The Pixabay asset returned HTTP ${response.status}.`);
+      throw new Error(
+        `The Pixabay asset returned HTTP ${response.status}.`,
+      );
     }
 
     return {
@@ -102,7 +113,8 @@ async function checkPixabay(): Promise<VisualHealthCheck> {
       id: "pixabay",
       name: "Pixabay",
       status: "failed",
-      message: error instanceof Error ? error.message : "Pixabay check failed.",
+      message:
+        error instanceof Error ? error.message : "Pixabay check failed.",
       checkedAt,
     };
   }
@@ -146,7 +158,10 @@ async function checkWorker(
     });
 
     const lastSuccessAt = await getLastSuccessfulClip({
-      visualSource: engine === "WAN2GP" ? VisualSource.WAN2GP : VisualSource.PINTEREST,
+      visualSource:
+        engine === "WAN2GP"
+          ? VisualSource.WAN2GP
+          : VisualSource.PINTEREST,
     });
 
     if (!heartbeat) {
@@ -178,7 +193,8 @@ async function checkWorker(
       id: engine.toLowerCase(),
       name,
       status: "failed",
-      message: error instanceof Error ? error.message : "Worker check failed.",
+      message:
+        error instanceof Error ? error.message : "Worker check failed.",
       checkedAt,
     };
   }
@@ -218,7 +234,8 @@ async function checkFlow(): Promise<VisualHealthCheck> {
       id: "flow",
       name: "Google Flow",
       status: "failed",
-      message: error instanceof Error ? error.message : "Flow check failed.",
+      message:
+        error instanceof Error ? error.message : "Flow check failed.",
       checkedAt,
     };
   }
@@ -239,7 +256,9 @@ function checkMuapi(): VisualHealthCheck {
   };
 }
 
-export async function runVisualHealthChecks(): Promise<VisualHealthCheck[]> {
+export async function runVisualHealthChecks(): Promise<
+  VisualHealthCheck[]
+> {
   const results = await Promise.all([
     checkPollinations(),
     checkPixabay(),
