@@ -89,9 +89,9 @@ model Channel {
   niche               String
   targetAudience      String?
   language            String      @default("en")
-  defaultScriptPrompt String?     @db.Text // system prompt handed to Gemini
-  defaultVisualPrompt String?     @db.Text // style suffix appended to every image prompt
-  defaultVoice        String      @default("en-US-AriaNeural") // edge-tts voice ShortName
+  defaultScriptPrompt String?     @db.Text
+  defaultVisualPrompt String?     @db.Text
+  defaultVoice        String      @default("en-US-AriaNeural")
   defaultFormat       VideoFormat @default(SHORT)
   defaultPrivacy      PrivacyStatus @default(PRIVATE)
 
