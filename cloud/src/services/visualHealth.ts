@@ -1,9 +1,8 @@
 import { VisualSource } from "@/generated/prisma/enums";
 import { optionalEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
-import { FLOW_ONLINE_MS, flowWorkerStatus } from "./flowWorker";
+import { flowWorkerStatus } from "./flowWorker";
 import {
-  canvasFor,
   findStockVisual,
   generatePollinationsImage,
 } from "./visualFetcher";
@@ -37,11 +36,7 @@ async function checkPollinations(): Promise<VisualHealthCheck> {
   try {
     const image = await generatePollinationsImage(
       "A simple cinematic ocean landscape for a visual systems test",
-      {
-        width: 512,
-        height: 512,
-        timeoutMs: 90_000,
-      },
+      { width: 512, height: 512, timeoutMs: 90_000 },
     );
 
     return {
@@ -81,12 +76,9 @@ async function checkPixabay(): Promise<VisualHealthCheck> {
       minDurationSeconds: 0,
     });
 
-    if (!visual) {
-      throw new Error("Pixabay returned no suitable results.");
-    }
+    if (!visual) throw new Error("Pixabay returned no suitable results.");
 
     const response = await fetch(visual.url, {
-      method: "GET",
       headers: { Range: "bytes=0-1023" },
       signal: AbortSignal.timeout(20_000),
       cache: "no-store",
@@ -117,11 +109,11 @@ async function checkPixabay(): Promise<VisualHealthCheck> {
 }
 
 async function getLastSuccessfulClip(
-  source: VisualSource,
+  where: { visualSource?: VisualSource; aiClipEngine?: string },
 ): Promise<string | null> {
   const scene = await prisma.scene.findFirst({
     where: {
-      visualSource: source,
+      ...where,
       videoClipUrl: { not: null },
     },
     orderBy: { updatedAt: "desc" },
@@ -136,11 +128,12 @@ async function checkWorker(
 ): Promise<VisualHealthCheck> {
   const checkedAt = new Date().toISOString();
   const secretName = `${engine}_WORKER_SECRET`;
+  const name = engine === "WAN2GP" ? "Wan2GP (Colab)" : "Pinterest";
 
   if (!optionalEnv(secretName)) {
     return {
       id: engine.toLowerCase(),
-      name: engine === "WAN2GP" ? "Wan2GP (Colab)" : "Pinterest",
+      name,
       status: "not_configured",
       message: `${secretName} is missing.`,
       checkedAt,
@@ -152,14 +145,14 @@ async function checkWorker(
       where: { engine },
     });
 
-    const lastSuccessAt = await getLastSuccessfulClip(
-      engine === "WAN2GP" ? VisualSource.WAN2GP : VisualSource.PINTEREST,
-    );
+    const lastSuccessAt = await getLastSuccessfulClip({
+      visualSource: engine === "WAN2GP" ? VisualSource.WAN2GP : VisualSource.PINTEREST,
+    });
 
     if (!heartbeat) {
       return {
         id: engine.toLowerCase(),
-        name: engine === "WAN2GP" ? "Wan2GP (Colab)" : "Pinterest",
+        name,
         status: "offline",
         message: "No worker check-in has been recorded yet.",
         checkedAt,
@@ -172,7 +165,7 @@ async function checkWorker(
 
     return {
       id: engine.toLowerCase(),
-      name: engine === "WAN2GP" ? "Wan2GP (Colab)" : "Pinterest",
+      name,
       status: online ? "online" : "offline",
       message: online
         ? `Worker checked in ${Math.max(0, Math.round(age / 60_000))} minute(s) ago.`
@@ -183,7 +176,7 @@ async function checkWorker(
   } catch (error) {
     return {
       id: engine.toLowerCase(),
-      name: engine === "WAN2GP" ? "Wan2GP (Colab)" : "Pinterest",
+      name,
       status: "failed",
       message: error instanceof Error ? error.message : "Worker check failed.",
       checkedAt,
@@ -206,7 +199,9 @@ async function checkFlow(): Promise<VisualHealthCheck> {
 
   try {
     const worker = await flowWorkerStatus();
-    const lastSuccessAt = await getLastSuccessfulClip(VisualSource.WAN2GP);
+    const lastSuccessAt = await getLastSuccessfulClip({
+      aiClipEngine: "FLOW",
+    });
 
     return {
       id: "flow",
@@ -231,12 +226,13 @@ async function checkFlow(): Promise<VisualHealthCheck> {
 
 function checkMuapi(): VisualHealthCheck {
   const checkedAt = new Date().toISOString();
+  const configured = Boolean(optionalEnv("MUAPI_API_KEY"));
 
   return {
     id: "muapi",
     name: "Muapi",
-    status: optionalEnv("MUAPI_API_KEY") ? "not_tested" : "not_configured",
-    message: optionalEnv("MUAPI_API_KEY")
+    status: configured ? "not_tested" : "not_configured",
+    message: configured
       ? "API key is configured. Live generation was not tested because it may incur charges."
       : "MUAPI_API_KEY is missing.",
     checkedAt,
@@ -253,6 +249,5 @@ export async function runVisualHealthChecks(): Promise<VisualHealthCheck[]> {
   ]);
 
   results.push(checkMuapi());
-
   return results;
 }
