@@ -89,9 +89,9 @@ model Channel {
   niche               String
   targetAudience      String?
   language            String      @default("en")
-  defaultScriptPrompt String?     @db.Text
-  defaultVisualPrompt String?     @db.Text
-  defaultVoice        String      @default("en-US-AriaNeural")
+  defaultScriptPrompt String?     @db.Text // system prompt handed to Gemini
+  defaultVisualPrompt String?     @db.Text // style suffix appended to every image prompt
+  defaultVoice        String      @default("en-US-AriaNeural") // edge-tts voice ShortName
   defaultFormat       VideoFormat @default(SHORT)
   defaultPrivacy      PrivacyStatus @default(PRIVATE)
 
@@ -137,7 +137,7 @@ model Channel {
   totalViews       Float? // can pass 2^31 on big channels; Float stays JSON-safe
   youtubeVideoCount Int?
   watchHours12m    Float? // long-form public watch hours, last 365 days (YouTube Analytics)
-  shortsViews90d   Int? // Shorts feed views, last 90 days
+  shortsViews90d   Int? // Shorts feed views, last 90 days (YouTube Analytics)
   channelStatsAt   DateTime?
   statsHistory     Json? // [{ at, subs, views, hours, shorts }] daily points for pace and ETA
 
@@ -177,7 +177,7 @@ model VideoProject {
   cost Decimal @default(0.00) @db.Decimal(10, 2)
 
   // Cloud render tracking (GitHub Actions).
-  renderRunId      String?
+  renderRunId      String? // workflow run id, links the dashboard to the Actions log
   renderStartedAt  DateTime?
   renderFinishedAt DateTime?
   renderedVideoUrl String?
@@ -185,13 +185,17 @@ model VideoProject {
   lastError        String?   @db.Text
 
   // Publishing.
-  scheduledFor   DateTime?
+  scheduledFor   DateTime? // next slot from the channel's posting schedule
   youtubeVideoId String?   @unique
   publishedAt    DateTime?
+  // A studio/autopilot publish of an already-rendered video started; guards double uploads.
   publishStartedAt DateTime?
-  labsAppliedAt    DateTime?
+  labsAppliedAt    DateTime? // Script/Edit Lab packaging (title, SEO, chapters) applied automatically
+  // YouTube reported the upload as private although it should be (or become) visible. Unaudited
+  // Google Cloud projects get every API upload locked private until the YouTube API audit passes.
   youtubeLocked    Boolean   @default(false)
-  youtubeCheckedAt DateTime?
+  youtubeCheckedAt DateTime? // last time the video's visibility was read back from YouTube
+  // YouTube statistics, refreshed daily by the autopilot for recently published videos.
   viewCount        Int?
   likeCount        Int?
   commentCount     Int?
@@ -199,8 +203,8 @@ model VideoProject {
 
   // Created and advanced by the autopilot; it never touches operator-made projects.
   autopilot         Boolean @default(false)
-  autopilotFailures Int     @default(0)
-  autopilotRetryAt  DateTime?
+  autopilotFailures Int     @default(0) // autopilot gives up on the project after 3
+  autopilotRetryAt  DateTime? // an outside service refused; autopilot leaves the project alone until then
 
   scenes Scene[]
 
@@ -218,17 +222,17 @@ model Scene {
   projectId String
   project   VideoProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
-  sceneIndex Int
+  sceneIndex Int // 0-based order within the project
 
   // Voiceover (edge-tts).
   narrationText String  @db.Text
-  voiceAudioUrl String?
-  wordTimings   Json?
+  voiceAudioUrl String? // cleared when narrationText changes so stale audio is never rendered
+  wordTimings   Json? // edge-tts word boundaries [{ word, startMs, endMs }] for burned-in captions
 
   // Visual (Pollinations image and/or Pixabay B-roll). The renderer uses videoClipUrl when present,
   // otherwise imageUrl with a Ken Burns pan.
   visualPrompt String?      @db.Text
-  stockQuery   String?
+  stockQuery   String? // 2-4 word Pixabay search phrase from the script
   imageUrl     String?
   videoClipUrl String?
   visualSource VisualSource @default(POLLINATIONS)
@@ -242,10 +246,10 @@ model Scene {
   // Which engine makes the clip: null/"WAN2GP" (GPU worker polls), "PINTEREST" (Pinterest worker
   // polls; aiClipPrompt holds the search query) or "MUAPI" (the app polls Muapi).
   aiClipEngine    String?
-  aiClipRequestId String?
+  aiClipRequestId String? // Muapi prediction id while it renders
 
-  durationSeconds Float   @default(0)
-  locked          Boolean @default(false)
+  durationSeconds Float   @default(0) // measured from the generated audio
+  locked          Boolean @default(false) // locked scenes are skipped by bulk regeneration
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -258,8 +262,8 @@ model Scene {
 model AutopilotEvent {
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
-  action    String
-  level     String   @default("info")
+  action    String // planned | scripted | filled | dispatched | swept | error | idle
+  level     String   @default("info") // info | error
   message   String   @db.Text
   channelId String?
   projectId String?
@@ -267,28 +271,28 @@ model AutopilotEvent {
   @@index([createdAt])
 }
 
-/// A Creator Lab result, from a manual run or the autopilot.
+/// A Creator Lab result, from a manual run or the autopilot (packaging, weekly growth review).
 model LabReport {
-  id         String   @id @default(cuid())
-  channelId  String
-  channel    Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
-  projectId  String?
-  toolId     String
-  automatic  Boolean  @default(true)
-  summary    String   @db.Text
-  markdown   String   @db.Text
-  data       Json?
-  createdAt  DateTime @default(now())
+  id        String   @id @default(cuid())
+  channelId String
+  channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  projectId String?
+  toolId    String // e.g. "yt-package"
+  automatic Boolean  @default(true)
+  summary   String   @db.Text // one line for lists
+  markdown  String   @db.Text
+  data      Json?
+  createdAt DateTime @default(now())
 
   @@index([channelId, createdAt])
 }
 
-/// Research cache: metadata and transcripts of any YouTube video.
+/// Research cache: metadata and transcripts of any YouTube video, so repeat lookups cost no quota.
 model ResearchTranscript {
   id         String   @id @default(cuid())
   videoId    String
-  language   String
-  actualLang String
+  language   String // requested language, "" = automatic
+  actualLang String // language code YouTube returned
   translated Boolean  @default(false)
   text       String   @db.Text
   fetchedAt  DateTime @default(now())
@@ -298,24 +302,25 @@ model ResearchTranscript {
 
 /// Long video -> Shorts: Gemini picks the best moments, a GitHub Actions runner cuts them.
 enum ClipJobStatus {
-  REVIEW
-  RENDERING
-  DONE
-  FAILED
+  REVIEW    // moments found; the operator picks and trims them
+  RENDERING // runner dispatched or cutting
+  DONE      // every selected clip finished (some may have failed; see moments)
+  FAILED    // the run failed as a whole; see lastError
 }
 
 model ClipJob {
   id              String        @id @default(cuid())
   channelId       String
   channel         Channel       @relation(fields: [channelId], references: [id], onDelete: Cascade)
-  videoId         String
+  videoId         String // YouTube id of the long source video
   sourceTitle     String
   durationSeconds Int?
   status          ClipJobStatus @default(REVIEW)
+  // [{ id, start, end, title, hook, reason, score, focusX, selected, status, videoUrl?, projectId?, error?, captions[] }]
   moments         Json
-  layout          String        @default("crop")
+  layout          String        @default("crop") // "crop" (fill 9:16) or "fit" (whole frame on a blurred background)
   burnCaptions    Boolean       @default(true)
-  momentSource    String        @default("transcript")
+  momentSource    String        @default("transcript") // "transcript" or "video" (Gemini watched it)
   renderRunId     String?
   lastError       String?       @db.Text
   createdAt       DateTime      @default(now())
@@ -324,17 +329,18 @@ model ClipJob {
   @@index([channelId, createdAt])
 }
 
-/// Something the Growth Lab mastermind needs the operator for.
+/// Something the Growth Lab mastermind needs the operator for (YouTube allows no API for it, or it
+/// touches a live video). Everything else it does on its own.
 model MastermindRequest {
   id         String    @id @default(cuid())
   channelId  String
   channel    Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
   createdAt  DateTime  @default(now())
-  kind       String
+  kind       String // e.g. avatar, community_post, live_video, strategy
   title      String
   body       String    @db.Text
   imageUrl   String?
-  status     String    @default("open")
+  status     String    @default("open") // open | done | dismissed
   resolvedAt DateTime?
 
   @@index([channelId, status])
@@ -346,18 +352,19 @@ model BrandAsset {
   channelId  String
   channel    Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
   createdAt  DateTime  @default(now())
-  kind       String
+  kind       String // avatar | banner | post
   prompt     String    @db.Text
   imageUrl   String?
   text       String?   @db.Text
-  appliedAt  DateTime?
+  appliedAt  DateTime? // banner set on YouTube, or the operator marked it used
 
   @@index([channelId, kind, createdAt])
 }
 
-/// Last check-in from a worker that runs outside the cloud.
+/// Last check-in from a worker that runs outside the cloud (e.g. the Google Flow worker on a PC), so the
+/// autopilot only plans work for it while it is actually there.
 model WorkerHeartbeat {
-  engine      String   @id
+  engine      String   @id // e.g. FLOW
   seenAt      DateTime
-  creditsLeft Int?
+  creditsLeft Int? // what the worker can still spend today
 }
