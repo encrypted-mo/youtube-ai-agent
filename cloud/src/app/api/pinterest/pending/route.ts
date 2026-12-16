@@ -1,5 +1,6 @@
 import { rejectUnlessBearer } from "@/lib/runnerAuth";
 import { countClaimableClips } from "@/services/wan2gp";
+import { recordExternalWorkerHeartbeat } from "@/services/visualHealth";
 
 /**
  * How many Pinterest searches are waiting, without claiming any. The scheduled GitHub Actions
@@ -12,6 +13,8 @@ export async function GET(request: Request): Promise<Response> {
   if (denied) return denied;
 
   try {
+    await recordExternalWorkerHeartbeat("PINTEREST");
+
     return Response.json({ pending: await countClaimableClips("PINTEREST") });
   } catch (error) {
     console.error("Pinterest pending count failed", error);
