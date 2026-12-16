@@ -206,10 +206,10 @@ export async function regenerateSceneAudio(sceneId: string, options: { narration
 // ─────────────────────────────────────────────────────────────
 
 export interface VisualRequest {
-  source?: "POLLINATIONS" | "PEXELS" | "PINTEREST";
+  source?: "POLLINATIONS" | "PIXABAY" | "PEXELS" | "PINTEREST";
   /** New image prompt (Pollinations). Saved on the scene. */
   visualPrompt?: string;
-  /** New stock search phrase (Pexels, Pinterest). Saved on the scene. */
+  /** New stock search phrase (Pixabay, Pinterest). Saved on the scene. */
   stockQuery?: string;
 }
 
@@ -222,8 +222,9 @@ export const FLOW_ONLY_SECTIONS = 2;
 export const FLOW_ONLY_VISUALS =
   "This channel is Google Flow only: every visual is a Google Flow clip, so AI images, stock, Pinterest and other video engines are turned off. Queue the scene with Google Flow instead.";
 
-function defaultVisualSource(scene: Pick<Scene, "visualSource">): "POLLINATIONS" | "PEXELS" | "PINTEREST" {
-  if (scene.visualSource === VisualSource.PEXELS || scene.visualSource === VisualSource.PINTEREST) return scene.visualSource;
+function defaultVisualSource(scene: Pick<Scene, "visualSource">): "POLLINATIONS" | "PIXABAY" | "PINTEREST" {
+  if (scene.visualSource === VisualSource.PINTEREST) return VisualSource.PINTEREST;
+  if (scene.visualSource === VisualSource.PIXABAY || scene.visualSource === VisualSource.PEXELS) return VisualSource.PIXABAY;
   return VisualSource.POLLINATIONS;
 }
 
@@ -236,17 +237,17 @@ export async function regenerateSceneVisual(sceneId: string, request: VisualRequ
   const source = request.source ?? defaultVisualSource(scene);
   const query = request.stockQuery?.trim() || scene.stockQuery || scene.narrationText.split(/\s+/).slice(0, 4).join(" ");
 
-  const pexels = async (): Promise<Prisma.SceneUpdateInput> => {
+  const pixabay = async (): Promise<Prisma.SceneUpdateInput> => {
     const stock = await findStockVisual(query, {
       orientation: canvas.orientation,
       minDurationSeconds: scene.durationSeconds,
       excludeUrls: [scene.videoClipUrl, scene.imageUrl].filter((u): u is string => Boolean(u)),
     });
-    if (!stock) throw new PipelineError("PROVIDER", `Pexels has no ${canvas.orientation} results for "${query}".`);
+    if (!stock) throw new PipelineError("PROVIDER", `Pixabay has no ${canvas.orientation} results for "${query}".`);
     return {
       stockQuery: query,
-      visualSource: VisualSource.PEXELS,
-      // Pexels assets are served from its CDN; clips are too large to copy through a serverless function.
+      visualSource: VisualSource.PIXABAY,
+      // Pixabay assets are served from its CDN; clips are too large to copy through a serverless function.
       videoClipUrl: stock.kind === "video" ? stock.url : null,
       imageUrl: stock.kind === "video" ? stock.previewUrl : stock.url,
     };
@@ -267,15 +268,15 @@ export async function regenerateSceneVisual(sceneId: string, request: VisualRequ
     };
   };
 
-  // Automatic fills (no prompt typed by the operator) fall back to Pexels when Pollinations refuses
+  // Automatic fills (no prompt typed by the operator) fall back to Pixabay when Pollinations refuses
   // (402 payment required, 429, outages), so one provider can't stall autopilot.
   const pollinations = async (): Promise<Prisma.SceneUpdateInput> => {
     try {
       return await generateImage();
     } catch (error) {
-      if (request.visualPrompt?.trim() || !(error instanceof PipelineError) || error.code !== "PROVIDER" || !optionalEnv("PEXELS_API_KEY")) throw error;
+      if (request.visualPrompt?.trim() || !(error instanceof PipelineError) || error.code !== "PROVIDER" || !optionalEnv("PIXABAY_API_KEY")) throw error;
       try {
-        return await pexels();
+        return await pixabay();
       } catch {
         throw error;
       }
@@ -301,8 +302,8 @@ export async function regenerateSceneVisual(sceneId: string, request: VisualRequ
       aiClipRequestId: null,
       aiClipUpdatedAt: new Date(),
     };
-  } else if (source === VisualSource.PEXELS) {
-    data = await pexels();
+  } else if (source === VisualSource.PIXABAY || source === VisualSource.PEXELS) {
+    data = await pixabay();
   } else {
     data = await pollinations();
   }
