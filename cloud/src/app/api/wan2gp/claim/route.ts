@@ -1,6 +1,7 @@
 import { PipelineError } from "@/lib/errors";
 import { rejectUnlessBearer } from "@/lib/runnerAuth";
 import { claimNextClip } from "@/services/wan2gp";
+import { recordExternalWorkerHeartbeat } from "@/services/visualHealth";
 
 /**
  * Polled by the Wan2GP GPU worker (cloud/colab/), authenticated with
@@ -13,6 +14,8 @@ export async function POST(request: Request): Promise<Response> {
   if (denied) return denied;
 
   try {
+    await recordExternalWorkerHeartbeat("WAN2GP");
+
     const job = await claimNextClip();
     return job ? Response.json(job) : new Response(null, { status: 204 });
   } catch (error) {
