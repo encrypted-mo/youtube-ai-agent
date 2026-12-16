@@ -12,14 +12,20 @@ const LINKS = [
   { href: "/growth-lab", label: "Growth Lab", match: (p: string) => p.startsWith("/growth-lab") },
   { href: "/research", label: "Research", match: (p: string) => p.startsWith("/research") },
   { href: "/clips", label: "Clips", match: (p: string) => p.startsWith("/clips") },
+  { href: "/visual-health", label: "Visual Health", match: (p: string) => p.startsWith("/visual-health") },
 ];
 
 export function AppNav() {
   const pathname = usePathname();
+
   return (
-    <nav className="scrollbar-none flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full border bg-white/[0.03] p-1" aria-label="Main">
+    <nav
+      className="scrollbar-none flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full border bg-white/[0.03] p-1"
+      aria-label="Main"
+    >
       {LINKS.map((link) => {
         const active = link.match(pathname);
+
         return (
           <Link
             key={link.href}
