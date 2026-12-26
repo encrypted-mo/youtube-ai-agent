@@ -1,0 +1,128 @@
+name: Lumen Agent Smoke Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      concept:
+        description: "What should the video communicate?"
+        required: true
+        default: "A cinematic visual story about time slipping away"
+        type: string
+      visual_style:
+        description: "Visual direction"
+        required: true
+        default: "Dark cinematic 2D animation"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lumen-agent-smoke
+  cancel-in-progress: false
+
+jobs:
+  create-and-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      VIDEO_CONCEPT: ${{ inputs.concept }}
+      VISUAL_STYLE: ${{ inputs.visual_style }}
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Check API key
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::GEMINI_API_KEY repository secret is missing."
+            exit 1
+          fi
+
+      - name: Create isolated Remotion project
+        run: |
+          npx --yes create-video@latest --yes --blank --skills lumen-agent-smoke
+
+      - name: Install Gemini CLI
+        run: npm install --global @google/gemini-cli
+
+      - name: Generate video composition
+        working-directory: lumen-agent-smoke
+        run: |
+          mkdir -p out
+
+          cat > /tmp/lumen-prompt.txt <<'PROMPT'
+          You are the video creation agent for Lumen Cloud.
+
+          Create an exceptionally polished 10-second Remotion animation.
+
+          CONCEPT:
+          ${VIDEO_CONCEPT}
+
+          VISUAL STYLE:
+          ${VISUAL_STYLE}
+
+          TECHNICAL REQUIREMENTS:
+          - 1920x1080 landscape.
+          - 30 FPS.
+          - Exactly 300 frames.
+          - Composition ID: LumenSmokeTest.
+          - Use React and Remotion.
+          - Create original animated visual elements.
+          - Use deliberate camera movement, layered depth,
+            sophisticated transitions and intentional composition.
+          - Strong visual storytelling, not a generic slideshow.
+          - No stock footage or remote image dependencies.
+          - No paid APIs or external asset services.
+          - No narration required.
+          - Sound effects may be generated locally if practical.
+          - Keep all assets inside this project.
+
+          FIRST:
+          Inspect the project structure.
+          Read the installed Remotion Agent Skills and follow
+          their relevant instructions.
+
+          THEN:
+          Build the complete composition.
+          Ensure the composition is registered with the exact ID
+          LumenSmokeTest.
+
+          Do not modify files outside this project.
+          Do not install unnecessary dependencies.
+          Do not attempt to publish anything.
+
+          The workflow will run the render separately after you finish.
+          PROMPT
+
+          gemini -p "$(cat /tmp/lumen-prompt.txt)" \
+            --approval-mode=auto_edit \
+            --skip-trust
+
+      - name: Render video
+        working-directory: lumen-agent-smoke
+        run: |
+          npx remotion render src/index.ts LumenSmokeTest out/lumen-agent-smoke.mp4
+
+      - name: Upload video and source
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-agent-smoke
+          path: |
+            lumen-agent-smoke/out/
+            lumen-agent-smoke/src/
+            lumen-agent-smoke/package.json
+          if-no-files-found: warn
+          retention-days: 7
